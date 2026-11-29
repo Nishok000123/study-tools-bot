@@ -131,8 +131,7 @@ async def ai_material_text(msg, workdir) -> str:
     name, size = media
     if size and size > config.MAX_FILE_MB * 1024 * 1024:
         raise ValueError(f"File larger than {config.MAX_FILE_MB} MB limit.")
-    path = os.path.join(workdir, utils.safe_name(name))
-    await msg.download(file_name=path)
+    path = await utils.download_to(msg, workdir, name)
     lower = path.lower()
     if lower.endswith(".pdf"):
         text = await asyncio.to_thread(pdf_ops.extract_text, path)
@@ -248,8 +247,7 @@ async def on_pdf_callback(client, query):
         name, size = media
         if size and size > config.MAX_FILE_MB * 1024 * 1024:
             raise ValueError(f"File over {config.MAX_FILE_MB} MB limit.")
-        src = os.path.join(workdir, utils.safe_name(name))
-        await src_msg.download(file_name=src)
+        src = await utils.download_to(src_msg, workdir, name)
 
         outs = []
         base = utils.stem_of(src)
@@ -319,8 +317,7 @@ async def on_pending_text(client, m):
         name, size = media
         if size and size > config.MAX_FILE_MB * 1024 * 1024:
             raise ValueError(f"File over {config.MAX_FILE_MB} MB limit.")
-        src = os.path.join(workdir, utils.safe_name(name))
-        await src_msg.download(file_name=src)
+        src = await utils.download_to(src_msg, workdir, name)
         base = utils.stem_of(src)
         outs = []
 
@@ -414,8 +411,7 @@ async def cmd_zip(client, m):
             name, size = media
             if size and size > config.MAX_FILE_MB * 1024 * 1024:
                 raise ValueError(f"{name} is over the {config.MAX_FILE_MB} MB limit.")
-            p = os.path.join(workdir, f"{i:02d}_{utils.safe_name(name)}")
-            await s.download(file_name=p)
+            p = await utils.download_to(s, workdir, f"{i:02d}_{utils.safe_name(name)}")
             paths.append(p)
         out = os.path.join(workdir, "basket.zip")
         await run_job(status, lambda: archive_ops.create_zip(paths, out))
@@ -448,8 +444,7 @@ async def cmd_unzip(client, m):
     status = await m.reply_text("⏬ Downloading…")
     workdir = utils.new_workdir()
     try:
-        path = os.path.join(workdir, utils.safe_name(name))
-        await src.download(file_name=path)
+        path = await utils.download_to(src, workdir, name)
         outdir = os.path.join(workdir, "out")
         os.makedirs(outdir, exist_ok=True)
         count = await run_job(status, lambda: archive_ops.extract(path, outdir))
@@ -480,8 +475,7 @@ async def cmd_splitfile(client, m):
     status = await m.reply_text("⏬ Downloading…")
     workdir = utils.new_workdir()
     try:
-        path = os.path.join(workdir, utils.safe_name(name))
-        await src.download(file_name=path)
+        path = await utils.download_to(src, workdir, name)
         parts = await run_job(
             status, lambda: archive_ops.split_file(path, workdir, part_mb)
         )
@@ -505,8 +499,7 @@ async def cmd_convert(client, m):
     status = await m.reply_text("⏬ Downloading…")
     workdir = utils.new_workdir()
     try:
-        path = os.path.join(workdir, utils.safe_name(src.document.file_name))
-        await src.download(file_name=path)
+        path = await utils.download_to(src, workdir, src.document.file_name)
         out = await run_job(status, lambda: convert_ops.to_pdf(path, workdir))
         await status.edit_text("⬆️ Uploading…")
         await client.send_document(
@@ -533,10 +526,9 @@ async def cmd_imgc(client, m):
     workdir = utils.new_workdir()
     try:
         if src.photo:
-            path = os.path.join(workdir, "photo.jpg")
+            path = await utils.download_to(src, workdir, "photo.jpg")
         else:
-            path = os.path.join(workdir, utils.safe_name(src.document.file_name))
-        await src.download(file_name=path)
+            path = await utils.download_to(src, workdir, src.document.file_name)
         out = os.path.join(workdir, "compressed.jpg")
         before = os.path.getsize(path)
         await run_job(status, lambda: convert_ops.compress_image(path, out, quality))
