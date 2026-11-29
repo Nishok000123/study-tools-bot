@@ -1,0 +1,11 @@
+services:
+  bot:
+    build: .
+    container_name: studytoolsbot
+    env_file: .env
+    restart: unless-stopped
+    mem_limit: 3g
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PYTHONUNBUFFERED=1
