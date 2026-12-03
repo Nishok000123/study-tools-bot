@@ -1,4 +1,5 @@
 """Small shared helpers."""
+import asyncio
 import os
 import shutil
 import tempfile
@@ -22,40 +23,57 @@ def cleanup(workdir: str) -> None:
     shutil.rmtree(workdir, ignore_errors=True)
 
 
-async def download_to(msg, workdir: str, name: str) -> str:
+def _nonempty(path: str) -> bool:
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+async def download_to(msg, workdir: str, name: str, attempts: int = 3) -> str:
     """Download a message's file into workdir and return the path on disk.
 
-    Pyrogram usually honours file_name, but not always (some client builds and
-    odd file names end up elsewhere), so verify the file exists and recover
-    instead of handing a missing path to the PDF/zip code.
+    Pyrogram's download silently returns None when the transfer fails mid-way
+    (it swallows the exception in handle_download), which used to surface later
+    as FileNotFoundError inside the PDF code. So: retry, verify, fall back to
+    whatever landed on disk, and finally raise an error that says what happened.
     """
     target = os.path.join(workdir, safe_name(name))
-    got = await msg.download(file_name=target)
-    path = str(got) if got else target
-    if os.path.isfile(path) and os.path.getsize(path) > 0:
-        return path
+    last_path = target
+    for attempt in range(1, attempts + 1):
+        got = await msg.download(file_name=target)
+        path = str(got) if got else target
+        if _nonempty(path):
+            return path
 
-    # Fallback 1: same file name in the current working directory
-    alt = os.path.join(os.getcwd(), os.path.basename(target))
-    if os.path.isfile(alt) and os.path.getsize(alt) > 0:
-        return alt
+        # Fallback 1: same file name in the current working directory
+        alt = os.path.join(os.getcwd(), os.path.basename(target))
+        if _nonempty(alt):
+            return alt
 
-    # Fallback 2: whatever the client actually wrote into this job's temp dir
+        # Fallback 2: whatever the client actually wrote into this job's temp dir
+        try:
+            leftovers = [
+                os.path.join(workdir, f)
+                for f in os.listdir(workdir)
+                if _nonempty(os.path.join(workdir, f))
+            ]
+        except OSError:
+            leftovers = []
+        if len(leftovers) == 1:
+            return leftovers[0]
+
+        last_path = path
+        if attempt < attempts:
+            await asyncio.sleep(2 * attempt)
+
     try:
-        leftovers = [
-            os.path.join(workdir, f)
-            for f in os.listdir(workdir)
-            if os.path.isfile(os.path.join(workdir, f))
-        ]
+        seen = os.listdir(workdir)
     except OSError:
-        leftovers = []
-    real = [p for p in leftovers if os.path.getsize(p) > 0]
-    if len(real) == 1:
-        return real[0]
-
+        seen = []
     raise RuntimeError(
-        f"Download finished but the file is missing ({safe_name(name)}); "
-        f"temp dir contains: {[os.path.basename(p) for p in leftovers] or 'nothing'}"
+        f"Download failed after {attempts} attempts: {safe_name(name)} "
+        f"(expected at {last_path}; temp dir contains: {seen or 'nothing'})"
     )
 
 
